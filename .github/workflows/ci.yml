@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, dev, 'release/**']
+  # Permite que o workflow de deploy chame este como gate.
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Pint · Testes
+    runs-on: ubuntu-latest
+    steps:
+      # Histórico completo: o passo do Pint compara com a base do PR.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # TODO: tirar a guarda quando o código existir (repo nasceu só com docs).
+      - name: Tem código?
+        id: has
+        run: echo "ok=$([ -f composer.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup PHP
+        if: steps.has.outputs.ok == 'true'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite
+          coverage: none
+          ini-values: memory_limit=-1
+
+      - name: Cache do Composer
+        if: steps.has.outputs.ok == 'true'
+        uses: actions/cache@v4
+        with:
+          path: vendor
+          key: composer-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-
+
+      - name: Dependências
+        if: steps.has.outputs.ok == 'true'
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Preparar ambiente
+        if: steps.has.outputs.ok == 'true'
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      # Em repo legado, checar o diff do PR em vez do repo inteiro: reformatar
+      # tudo de uma vez conflita com qualquer branch aberta. Em repo novo, troque
+      # por `./vendor/bin/pint --test` sem o `if:`.
+      - name: Estilo (Pint no diff do PR)
+        if: steps.has.outputs.ok == 'true'
+        if: github.event_name == 'pull_request'
+        run: |
+          files=$(git diff --name-only --diff-filter=ACMR "origin/${{ github.base_ref }}...HEAD" -- '*.php')
+          if [ -z "$files" ]; then
+            echo "Nenhum arquivo PHP alterado."
+            exit 0
+          fi
+          echo "$files"
+          echo "$files" | xargs ./vendor/bin/pint --test
+
+      - name: Testes (SQLite em memória)
+        if: steps.has.outputs.ok == 'true'
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          APP_ENV: testing
+        run: php artisan test --stop-on-failure
