@@ -60,8 +60,7 @@ jobs:
       # tudo de uma vez conflita com qualquer branch aberta. Em repo novo, troque
       # por `./vendor/bin/pint --test` sem o `if:`.
       - name: Estilo (Pint no diff do PR)
-        if: steps.has.outputs.ok == 'true'
-        if: github.event_name == 'pull_request'
+        if: steps.has.outputs.ok == 'true' && github.event_name == 'pull_request'
         run: |
           files=$(git diff --name-only --diff-filter=ACMR "origin/${{ github.base_ref }}...HEAD" -- '*.php')
           if [ -z "$files" ]; then
